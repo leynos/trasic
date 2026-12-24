@@ -41,6 +41,14 @@ fn committed_workflows_satisfy_their_independent_policies(
 #[case::audit_schedule(AUDIT, "  schedule:", "  push:", audit_contract)]
 #[case::audit_dispatch(AUDIT, "  workflow_dispatch:", "  pull_request:", audit_contract)]
 #[case::audit_permission(AUDIT, "contents: read", "contents: write", audit_contract)]
+#[case::reporter_permission(AUDIT, "issues: write", "contents: write", audit_contract)]
+#[case::reporter_command(
+    AUDIT,
+    "    steps:\n      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure",
+    "    steps:\n      - run: make audit\n      - uses: \
+     leynos/shared-actions/.github/actions/report-scheduled-failure",
+    audit_contract
+)]
 #[case::audit_checkout(
     AUDIT,
     "persist-credentials: false",
@@ -183,6 +191,11 @@ fn changed_metadata_or_command_breaks_the_policy(
     audit_contract
 )]
 #[case::audit_python(AUDIT, "actions/setup-python", audit_contract)]
+#[case::audit_reporter(
+    AUDIT,
+    "leynos/shared-actions/.github/actions/report-scheduled-failure",
+    audit_contract
+)]
 #[case::design_checkout(DESIGN, "actions/checkout", design_contract)]
 #[case::design_python(DESIGN, "actions/setup-python", design_contract)]
 #[case::mutation(
