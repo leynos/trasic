@@ -18,19 +18,47 @@ const RUST_SETUP: &str = "leynos/shared-actions/.github/actions/setup-rust";
 /// Approved mutation reusable workflow identity, independent of its current SHA.
 const MUTATION_WORKFLOW: &str = "leynos/shared-actions/.github/workflows/mutation-cargo.yml";
 
+/// The one reviewed action allowed to hold a write token in the audit workflow.
+const FAILURE_REPORTER: &str = "leynos/shared-actions/.github/actions/report-scheduled-failure";
+
 /// Require the weekly audit and its provisioned exact command.
 /// For example, moving Python setup after `make audit` fails this contract.
 pub(super) fn audit_contract(document: &Value) -> bool {
-    let Some(steps) = effective_steps(document, "audit") else {
+    let Some(steps) = effective_steps(document, "audit", &["audit", "report-failure"]) else {
         return false;
     };
-    audit_events(document) && readonly_permissions(document, "audit") && audit_steps(steps)
+    audit_events(document)
+        && readonly_permissions(document, "audit")
+        && audit_steps(steps)
+        && reporter_job(document)
+}
+
+/// Require a reporter that can only write issues through one reviewed action.
+/// For example, adding a `run` step beside the action fails this contract.
+fn reporter_job(document: &Value) -> bool {
+    let Some(job) = path(document, &["jobs", "report-failure"]) else {
+        return false;
+    };
+    exact_mapping(job.get("permissions"), &["issues"])
+        && string(job, &["permissions", "issues"]) == Some("write")
+        && job
+            .get("steps")
+            .and_then(Value::as_sequence)
+            .is_some_and(|steps| match steps.as_slice() {
+                [step] => {
+                    step.get("run").is_none()
+                        && string(step, &["uses"]).is_some_and(|uses| {
+                            action_ref::matches_pinned_action(uses, FAILURE_REPORTER)
+                        })
+                }
+                _ => false,
+            })
 }
 
 /// Require the design events, cached Python dependencies, and exact design gate.
 /// For example, Python 3.13 cannot substitute for the declared 3.14 route.
 pub(super) fn design_contract(document: &Value) -> bool {
-    let Some(steps) = effective_steps(document, "design-check") else {
+    let Some(steps) = effective_steps(document, "design-check", &["design-check"]) else {
         return false;
     };
     design_events(document) && readonly_permissions(document, "design-check") && design_steps(steps)
@@ -39,7 +67,7 @@ pub(super) fn design_contract(document: &Value) -> bool {
 /// Require manual-only mutation metadata and its narrowly scoped reusable job.
 /// For example, `contents: write` fails even when the reusable workflow is pinned.
 pub(super) fn mutation_contract(document: &Value) -> bool {
-    let Some(job) = enabled_job(document, "mutation") else {
+    let Some(job) = enabled_job(document, "mutation", &["mutation"]) else {
         return false;
     };
     exact_mapping(path(document, &["on"]), &["workflow_dispatch"])
@@ -61,9 +89,9 @@ fn exact_mapping(value: Option<&Value>, keys: &[&str]) -> bool {
     })
 }
 
-/// Select the sole enabled job without workflow or job executor defaults.
-fn enabled_job<'a>(document: &'a Value, name: &str) -> Option<&'a Value> {
-    if !exact_mapping(document.get("jobs"), &[name]) || document.get("defaults").is_some() {
+/// Select an enabled job without executor defaults, permitting only `jobs`.
+fn enabled_job<'a>(document: &'a Value, name: &str, jobs: &[&str]) -> Option<&'a Value> {
+    if !exact_mapping(document.get("jobs"), jobs) || document.get("defaults").is_some() {
         return None;
     }
     let job = path(document, &["jobs", name])?;
@@ -74,8 +102,10 @@ fn enabled_job<'a>(document: &'a Value, name: &str) -> Option<&'a Value> {
 }
 
 /// Select only unguarded, unmasked steps running from the repository directory.
-fn effective_steps<'a>(document: &'a Value, name: &str) -> Option<&'a [Value]> {
-    let steps = enabled_job(document, name)?.get("steps")?.as_sequence()?;
+fn effective_steps<'a>(document: &'a Value, name: &str, jobs: &[&str]) -> Option<&'a [Value]> {
+    let steps = enabled_job(document, name, jobs)?
+        .get("steps")?
+        .as_sequence()?;
     steps
         .iter()
         .all(|step| {
